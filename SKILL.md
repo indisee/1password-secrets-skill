@@ -1,6 +1,6 @@
 ---
 name: 1password-secrets
-description: Keep API keys, tokens and passwords in 1Password and reference them from repos with op:// secret references (.env.tpl + op inject / op run) instead of plaintext .env files. Use this whenever a project needs a secret (API key, OAuth token, DB password) to run, when the user mentions .env files, scattered keys, rotating a key, 1Password, the op CLI, op inject, op run or op:// references, when secrets must be passed to a VM, container or remote host, or when op fails with "couldn't connect to the 1Password desktop app" — even if the user doesn't name 1Password.
+description: Keep API keys, tokens and passwords in 1Password and reference them from repos with op:// secret references (.env.tpl + op inject / op run) instead of plaintext .env files. Use this whenever a project needs a secret (API key, OAuth token, DB password) to run, when the user mentions .env files, scattered keys, rotating a key, 1Password, the op CLI, op inject, op run or op:// references, when secrets must be passed to a VM, container or remote host, when keys are exported in a shell profile (.zshrc), when a key is a file (.p8, .p12, service-account JSON) or an App Store Connect / signing key, when deciding whether an ID belongs in the repo, or when op fails with "couldn't connect to the 1Password desktop app" — even if the user doesn't name 1Password.
 ---
 
 # Secrets via 1Password CLI
@@ -54,6 +54,54 @@ Use it at run time, in order of preference:
 `op inject` scans the **whole file**, comments included. A comment such as
 `# op:// references only` fails with `invalid secret reference ... too few '/'`.
 Don't write the literal `op://` anywhere in a template except in real references.
+
+## Not everything is a secret
+
+A value is secret only if it grants access on its own. Identifiers that are
+useless without a private key or password (App Store Connect Key ID and Issuer
+ID, Apple Team ID, OAuth client IDs, bundle IDs, project IDs) belong in the
+repo, in a small committed config the scripts read, with an env var of the same
+name allowed to override. Then a new machine needs only the secret itself, and
+1Password holds only what actually needs protecting. When in doubt, ask: "can
+someone do anything with this value alone?"
+
+## Keys that are files (.p8, .p12, service-account JSON)
+
+Some tools want a **path** to a key file, not a value in an env var (App Store
+Connect `.p8`, signing `.p12`, Google service-account JSON). Resolving such a key
+from 1Password at run time means writing it to a temp file, which the ground
+rules forbid. So:
+
+- Keep the file where the tool looks for it by default, outside any repo, mode
+  `600` (App Store Connect: `~/.appstoreconnect/private_keys/AuthKey_<KeyID>.p8`).
+  Scripts derive the path from the committed identifiers instead of needing a
+  `*_KEY_PATH` variable; an env var may override it.
+- The user keeps a copy in 1Password as a **Document** (with the identifiers as
+  fields next to it), for a new machine and for rotation. Restoring is the user's
+  step: `op document get <item> --out-file <path>` and `chmod 600`.
+- `.gitignore` gets the extension (`*.p8`, `*.p12`). A key file found already
+  committed is in history and on the remote: deleting it fixes nothing, the key
+  has to be revoked and replaced by the user in the issuing console.
+
+## Shell profiles: no `op read` in `.zshrc`
+
+A plaintext `export SOME_KEY=…` in `~/.zshrc` is a migration target like a
+`.env`. Don't replace it with `export SOME_KEY="$(op read …)"`: every new shell,
+including each command an agent runs, then asks for Touch ID or hangs. Give the
+key only to the command that needs it, with a small function:
+
+```bash
+# <service> key from 1Password, only for the command that needs it: withfoo <command>
+withfoo() { FOO_KEY='op://Private/foo-api/credential' op run -- "$@"; }
+```
+
+`op run` resolves any env var whose value is a secret reference, so no template
+file is needed. Before removing the plaintext line: check that nothing reads the
+variable without the wrapper (grep the user's repos and tools), compare the
+values (`[ "$(op read …)" = "$SOME_KEY" ] && echo match`, never printing either),
+and ask. Afterwards, verify in a fresh shell with `env -u SOME_KEY zsh -ic …`: a
+plain `zsh -ic` inherits the old value from the parent process. Don't copy the
+profile to a backup file: it holds the plaintext key.
 
 ## Migrating a repo off plaintext .env
 
