@@ -137,11 +137,16 @@ key only to the command that needs it, with a small function:
 
 ```bash
 # <service> key from 1Password, only for the command that needs it: withfoo <command>
-withfoo() { FOO_KEY='op://API/foo-api/credential' op run -- "$@"; }
+withfoo() {
+  local sa; sa="$(security find-generic-password -s op-agent -w 2>/dev/null)" || sa=""
+  OP_SERVICE_ACCOUNT_TOKEN="$sa" FOO_KEY='op://API/foo-api/credential' op run -- "$@"
+}
 ```
 
 `op run` resolves any env var whose value is a secret reference, so no template
-file is needed. Before removing the plaintext line: check that nothing reads the
+file is needed. With the service account token from the Keychain (see "Who can
+read what") it needs no Touch ID and reads only the granted vault; without the
+Keychain item it falls back to the desktop app. Before removing the plaintext line: check that nothing reads the
 variable without the wrapper (grep the user's repos and tools), compare the
 values (`[ "$(op read …)" = "$SOME_KEY" ] && echo match`, never printing either),
 and ask. Afterwards, verify in a fresh shell with `env -u SOME_KEY zsh -ic …`: a
