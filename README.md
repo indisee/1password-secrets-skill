@@ -13,6 +13,9 @@ What it covers:
   a copy in 1Password, revoking one that was committed
 - plaintext `export KEY=…` in `~/.zshrc`: a per-command `op run` wrapper instead
   of `op read` in the profile
+- what the desktop app's "get CLI access" prompt really grants (the whole
+  account), and a read-only service account scoped to one vault for scripts and
+  agents, with its token kept in the macOS Keychain
 - checking secrets without printing them (`scripts/check-refs.sh`)
 - listing `.env` files across repos, names only (`scripts/env-inventory.sh`)
 - fixing "1Password CLI couldn't connect to the 1Password desktop app"

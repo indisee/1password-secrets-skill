@@ -1,6 +1,6 @@
 ---
 name: 1password-secrets
-description: Keep API keys, tokens and passwords in 1Password and reference them from repos with op:// secret references (.env.tpl + op inject / op run) instead of plaintext .env files. Use this whenever a project needs a secret (API key, OAuth token, DB password) to run, when the user mentions .env files, scattered keys, rotating a key, 1Password, the op CLI, op inject, op run or op:// references, when secrets must be passed to a VM, container or remote host, when keys are exported in a shell profile (.zshrc), when a key is a file (.p8, .p12, service-account JSON) or an App Store Connect / signing key, when deciding whether an ID belongs in the repo, or when op fails with "couldn't connect to the 1Password desktop app" — even if the user doesn't name 1Password.
+description: Keep API keys, tokens and passwords in 1Password and reference them from repos with op:// secret references (.env.tpl + op inject / op run) instead of plaintext .env files. Use this whenever a project needs a secret (API key, OAuth token, DB password) to run, when the user mentions .env files, scattered keys, rotating a key, 1Password, the op CLI, op inject, op run or op:// references, when secrets must be passed to a VM, container or remote host, when keys are exported in a shell profile (.zshrc), when a key is a file (.p8, .p12, service-account JSON) or an App Store Connect / signing key, when deciding whether an ID belongs in the repo, or when a script or agent needs secrets without Touch ID prompts (service accounts, OP_SERVICE_ACCOUNT_TOKEN), when the user asks what the "Allow ... to get CLI access" prompt grants, or when op fails with "couldn't connect to the 1Password desktop app" — even if the user doesn't name 1Password.
 ---
 
 # Secrets via 1Password CLI
@@ -29,10 +29,12 @@ ever committed.
 `.env.tpl` (committed, contains no secrets):
 ```
 # 1Password secret references only, resolved at run time.
-CLAUDE_CODE_OAUTH_TOKEN=op://Private/claude-code-oauth/credential
-DATABASE_URL=op://Dev/myapp-postgres/connection string
+CLAUDE_CODE_OAUTH_TOKEN=op://API/claude-code-oauth/credential
+DATABASE_URL=op://API/myapp-postgres/connection string
 ```
 Reference format: `op://<vault>/<item>/<field>`. Spaces are fine, no quoting needed.
+Keep secrets that scripts and agents use in a dedicated vault (here `API`), not
+in `Private`: a service account (below) can never be given the Private vault.
 For an "API Credential" item the field is `credential`. For a "Login" item it's
 `username` / `password`.
 
@@ -54,6 +56,49 @@ Use it at run time, in order of preference:
 `op inject` scans the **whole file**, comments included. A comment such as
 `# op:// references only` fails with `invalid secret reference ... too few '/'`.
 Don't write the literal `op://` anywhere in a template except in real references.
+
+## Who can read what: desktop app vs service account
+
+**Desktop app integration** (the "Allow <app> to get CLI access" prompt) is not
+scoped to the item being read. One Touch ID approval gives that terminal session
+**full access to every vault in the account** until 10 minutes pass without an
+`op` call or 1Password locks. Say so if the user asks what the prompt grants. While
+it is open, run only the `op` commands the task needs (no `op vault list` or
+`op item list` across vaults out of curiosity). It also expires mid-run: a
+command that waits on the prompt gives up after about a minute with
+`authorization timeout` or `account is not signed in`.
+
+**Service account**: for scripts and agents, the better default. Read-only access
+to chosen vaults, no Touch ID, no desktop app. Facts that matter:
+- Created on 1Password.com (Developer → Directory → Other under Infrastructure
+  Secrets Management → Create a Service Account) or with the CLI. Not in the
+  desktop app's settings. If neither offers it, an account admin has to grant the
+  permission to create service accounts.
+- Built-in Private/Personal/Employee vaults can't be granted. Move the items to a
+  dedicated vault first (the user does that in the app).
+- Vault access and permissions are fixed at creation; to change them, create a new one.
+- The token (`ops_…`) is shown once and is itself a secret. Store it in the
+  macOS Keychain, not in a file or shell profile.
+
+The user runs creation in their own terminal, so the token never passes through
+your context. It goes straight into the Keychain:
+```bash
+security add-generic-password -U -a "$USER" -s op-agent-vm -w "$(op service-account create agent-vm --vault API:read_items --raw)"
+```
+(`--expires-in 90d` limits its life. The token is briefly visible in `ps` while
+`security` runs, which is acceptable on a single-user Mac.) The user checks it with
+`security find-generic-password -s op-agent-vm -w | cut -c1-4`, which should print `ops_`.
+
+Use it per command, never exported globally:
+```bash
+sa="$(security find-generic-password -s op-agent-vm -w 2>/dev/null)" || sa=""
+OP_SERVICE_ACCOUNT_TOKEN="$sa" op inject -i .env.tpl | <consumer>
+```
+An empty `OP_SERVICE_ACCOUNT_TOKEN` makes `op` fall back to the desktop app, so
+the same line works on a machine without the Keychain item. Verify the scope
+without printing the token: `op whoami` shows `User Type: SERVICE_ACCOUNT`,
+`op vault list` lists only the granted vaults, and reading from another vault
+fails with `"<vault>" isn't a vault in this account`.
 
 ## Not everything is a secret
 
@@ -92,7 +137,7 @@ key only to the command that needs it, with a small function:
 
 ```bash
 # <service> key from 1Password, only for the command that needs it: withfoo <command>
-withfoo() { FOO_KEY='op://Private/foo-api/credential' op run -- "$@"; }
+withfoo() { FOO_KEY='op://API/foo-api/credential' op run -- "$@"; }
 ```
 
 `op run` resolves any env var whose value is a secret reference, so no template
@@ -147,7 +192,8 @@ order (the error text always says "update the app", which is often not the cause
 
 `op whoami --debug` shows where the connection fails. When the connection works,
 the first call blocks on a Touch ID / authorize prompt: tell the user to look for
-it rather than treating the hang as a failure.
+it rather than treating the hang as a failure. If those prompts keep getting in the
+way of a script or agent, suggest a service account (see above).
 
 **`op` works in the user's terminal but not in Claude's shell** (or the other way
 around): run the check in both before concluding anything. A sandbox can block
