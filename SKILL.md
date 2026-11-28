@@ -138,7 +138,7 @@ key only to the command that needs it, with a small function:
 ```bash
 # <service> key from 1Password, only for the command that needs it: withfoo <command>
 withfoo() {
-  local sa; sa="$(security find-generic-password -s op-agent -w 2>/dev/null)" || sa=""
+  local sa; sa="$(security find-generic-password -s op-agent-vm -w 2>/dev/null)" || sa=""
   OP_SERVICE_ACCOUNT_TOKEN="$sa" FOO_KEY='op://API/foo-api/credential' op run -- "$@"
 }
 ```
